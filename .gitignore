@@ -9,3 +9,4 @@ replay/**
 !replay/.gitkeep
 data/
 .DS_Store
+patterns/**

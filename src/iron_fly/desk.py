@@ -94,7 +94,7 @@ _SESSION_DAY = ""
 BACKTEST_MODES = frozenset(MODES)
 OWNER_PLAYER = "owner"
 _player: contextvars.ContextVar[str] = contextvars.ContextVar("iron_fly_player", default=OWNER_PLAYER)
-FLY_WIDTHS = (50, 40, 30, 25, 20, 15, 10)
+FLY_WIDTHS = (60, 50, 40, 30, 25, 20, 15, 10)
 # Penny placeholder used when combo mid was missing; refuse that STO so backtest
 # does not open/close-churn at K ± 0.01.
 MIN_OPEN_CREDIT = 0.01

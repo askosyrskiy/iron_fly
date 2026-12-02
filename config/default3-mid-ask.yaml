@@ -1,0 +1,37 @@
+# default3 with the open filled at mid and the close filled at the ask.
+f1_at: "10:30"              # open the first fly at this clock
+f1_below_em_pct: 80         # AND below this EM%
+f1_below_em: 50             # AND below this EM $
+wings: 50                   # starting width; later steps can only narrow it
+regime: "±30/35"            # grid until EM is published
+stop: 0                     # drop at the credit breakeven (K ± credit)
+em_regime: false            # current EM $ picks the row, and can widen again
+em_latch: true
+credit_regime: false        # the fill credit no longer sets the grid
+cookies_below_em_pct: 50     # AND under this EM%, switch to cookies and stay there
+cookies_below_em: 30           # AND under this EM $
+cookies_min_flies: 1        # need this many open flies to enter cookies
+follow_wings: true          # from 9:35, width tracks the 0.40 put and never widens
+wing_steps: [50,40,30,20]   # widths follow_wings may snap to
+add_until: "16:00"          # no new fly from here; drops still run until 16:01
+#flatten_at: "15:49"         # flatten the wings at 15:40
+leftover_until: "15:40"     # stop sell/roll of parked wings; reopen can reuse them
+roll_above: 1.00            # roll a parked long when its value is above this
+roll_to: 0.40               # roll it to the strike nearest this price
+fill_mode_open: mid         # mid or bid (worst STO credit)
+fill_mode_close: ask        # mid or ask (worst BTC debit)
+picks:                      # a clock stays on; EM and EM% follow the reading
+  - at_em: 50 # ~35 credit
+    regime: "±25/30"
+  - at_em: 45 # ~30 credit
+    regime: "±20/25"
+  - at_em: 35 # ~25 credit
+    regime: "±15/20"
+  - at_em: 30 # ~20 credit
+    regime: "±10/15"
+  - at_em: 25 # ~15 credit
+    regime: "±7.5/10"
+  - at_time: "15:00"        # from 15:00
+    stop: 1
+  - at_time: "15:50"        # from 15:00
+    stop: 2

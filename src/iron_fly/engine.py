@@ -258,6 +258,7 @@ def _decide(conn, settings: Settings, marks: DeskMarks, config, clock: datetime,
             spec,
             auto_open=auto_open,
             em_pct=config.em_pct,
+            em_now=config.em_now,
             wall=wall,
             book=book,
         )

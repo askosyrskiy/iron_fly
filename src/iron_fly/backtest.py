@@ -9,7 +9,7 @@ The file is the same YAML as the Configuration box. A `date` field chooses
 the session when `--day` is omitted. `--last N` runs the N newest files in
 replay/, or every file when fewer than N are baked, and prints P&L by day.
 `--skip` is a comma-separated list of YYYY-MM-DD sessions left out of that
-run. Marks come from replay/.
+run, in addition to `config/excluded_dates.txt`. Marks come from replay/.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from iron_fly.quotes.replay import baked_days
 from iron_fly.strategy.spec import parse_spec
 
 _ET = ZoneInfo("America/New_York")
+_EXCLUDED_DATES = Path(__file__).resolve().parents[2] / "config" / "excluded_dates.txt"
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,10 @@ class DayResult:
     em_at_open: float | None = None
     em_pct: float | None = None
     pnl_span: str = ""
+    pnl_lo: float | None = None
+    pnl_lo_at: datetime | None = None
+    pnl_hi: float | None = None
+    pnl_hi_at: datetime | None = None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         "--skip",
         default="",
         metavar="DATES",
-        help="comma-separated YYYY-MM-DD sessions to leave out, e.g. 2026-09-30,2026-10-05",
+        help="extra YYYY-MM-DD sessions to leave out, besides config/excluded_dates.txt",
     )
     parser.add_argument("--replay", type=Path, help="replay directory (default: the repo replay/ folder)")
     parser.add_argument("--hydrate", action="store_true", help="download newest REPLAY_BOOTSTRAP_DAYS from R2 first")
@@ -137,7 +142,8 @@ def _walk(text: str, days: list[date], *, replay: Path | None = None):
         em_open = _num(frame.get("em_open"))
         first_em, first_pct = _reading_at(marks.tape, opened[0]) if opened else (None, None)
         _include_official(path, marks.ts, pnl)
-        span = _range_text(*_pnl_extremes(path))
+        lo, lo_at, hi, hi_at = _pnl_extremes(path)
+        span = _range_text(lo, lo_at, hi, hi_at)
         yield DayResult(
             day,
             _report(
@@ -155,26 +161,31 @@ def _walk(text: str, days: list[date], *, replay: Path | None = None):
             first_em,
             first_pct,
             span,
+            lo,
+            lo_at,
+            hi,
+            hi_at,
         )
 
 
 def _print_pnl(text: str, days: list[date], *, replay: Path | None) -> None:
     print(parse_spec(text).summary())
+    print(_summary_header())
     total = 0
     counted = False
+    by_month: dict[tuple[int, int], list[int]] = {}
     for item in _walk(text, days, replay=replay):
-        gap = f"  {item.pnl_span}  " if item.pnl_span else "  "
-        print(
-            f"{item.day.isoformat():<12}{_money(item.pnl)}{gap}"
-            f"open EM {_quote(item.em_open):>6}  em {_quote(item.em_at_open):>6}  em% {_quote(item.em_pct):>5}",
-            flush=True,
-        )
+        print(_summary_line(item), flush=True)
         amount = _dollar_amount(item.pnl)
-        if amount is not None:
-            total += amount
-            counted = True
-    shown = f"{total:+12,.0f}" if counted else f"{'—':>12}"
-    print(f"{'Total':<12}{shown}")
+        if amount is None:
+            continue
+        total += amount
+        counted = True
+        by_month.setdefault((item.day.year, item.day.month), []).append(amount)
+    shown = _signed_amount(total) if counted else "—"
+    print(_table_row(("Total", _DATE_WIDTH, "<"), (shown, _MONEY_WIDTH, ">")))
+    for line in _month_lines(by_month):
+        print(line)
 
 
 def _replay_dates(replay: Path | None) -> list[date]:
@@ -204,6 +215,7 @@ def _days(
     replay: Path | None,
     *,
     skip: str = "",
+    excluded: Path | None = None,
 ) -> list[date]:
     if last is not None:
         if last < 1:
@@ -222,18 +234,40 @@ def _days(
             names = ", ".join(baked_days()) or "none"
             raise ValueError(f"pass --day YYYY-MM-DD, --last N, or set date in the config. Baked days: {names}")
         chosen = [date.fromisoformat(str(found))]
-    return _without_skipped(chosen, skip)
+    return _without_skipped(chosen, _skip_dates(skip) | _excluded_file_dates(excluded))
 
 
-def _without_skipped(days: list[date], skip: str) -> list[date]:
-    skipped = _skip_dates(skip)
+def _without_skipped(days: list[date], skipped: set[date]) -> list[date]:
     if not skipped:
         return days
     kept = [day for day in days if day not in skipped]
     if not kept:
         listed = ", ".join(day.isoformat() for day in days)
-        raise ValueError(f"--skip leaves no sessions (selected {listed})")
+        raise ValueError(f"exclusions leave no sessions (selected {listed})")
     return kept
+
+
+def _excluded_file_dates(path: Path | None = None) -> set[date]:
+    """Dates in config/excluded_dates.txt. A missing file excludes nothing."""
+    path = _EXCLUDED_DATES if path is None else path
+    try:
+        text = path.read_text()
+    except OSError:
+        return set()
+    found: set[date] = set()
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        for item in line.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            try:
+                found.add(date.fromisoformat(item))
+            except ValueError:
+                raise ValueError(f"{path.name} dates must be YYYY-MM-DD, got {item}") from None
+    return found
 
 
 def _skip_dates(raw: str) -> set[date]:
@@ -401,11 +435,70 @@ def _dollars(points: object) -> str:
     return f"{amount:+,.0f}"
 
 
-def _money(points: object) -> str:
-    amount = _dollar_amount(points)
+_DATE_WIDTH = 10
+_MONEY_WIDTH = 9
+_CLOCK_WIDTH = 8
+
+
+def _summary_header() -> str:
+    return _table_row(
+        ("date", _DATE_WIDTH, "<"),
+        ("pnl", _MONEY_WIDTH, ">"),
+        ("min", _MONEY_WIDTH, ">"),
+        ("at", _CLOCK_WIDTH, "<"),
+        ("max", _MONEY_WIDTH, ">"),
+        ("at", _CLOCK_WIDTH, "<"),
+        ("open EM", 8, ">"),
+        ("em", 6, ">"),
+        ("em%", 5, ">"),
+    )
+
+
+def _summary_line(item: DayResult) -> str:
+    return _table_row(
+        (item.day.isoformat(), _DATE_WIDTH, "<"),
+        (_dollars(item.pnl), _MONEY_WIDTH, ">"),
+        (_dollars(item.pnl_lo), _MONEY_WIDTH, ">"),
+        (_clock_field(item.pnl_lo_at), _CLOCK_WIDTH, "<"),
+        (_dollars(item.pnl_hi), _MONEY_WIDTH, ">"),
+        (_clock_field(item.pnl_hi_at), _CLOCK_WIDTH, "<"),
+        (_quote(item.em_open), 8, ">"),
+        (_quote(item.em_at_open), 6, ">"),
+        (_quote(item.em_pct), 5, ">"),
+    )
+
+
+def _month_lines(totals: dict[tuple[int, int], list[int]]) -> list[str]:
+    if not totals:
+        return []
+    lines = ["", "By month"]
+    for (year, month), amounts in totals.items():
+        count = len(amounts)
+        unit = "day " if count == 1 else "days"
+        lines.append(
+            _table_row(
+                (f"{year}-{month:02d}", _DATE_WIDTH, "<"),
+                (_signed_amount(sum(amounts)), _MONEY_WIDTH, ">"),
+            )
+            + f"  {count:>3} {unit}"
+        )
+    return lines
+
+
+def _table_row(*cells: tuple[str, int, str]) -> str:
+    return "  ".join(f"{text:{align}{width}}" for text, width, align in cells)
+
+
+def _clock_field(when: datetime | None) -> str:
+    if when is None:
+        return "—"
+    return _clock(when)
+
+
+def _signed_amount(amount: int | None) -> str:
     if amount is None:
-        return f"{'—':>12}"
-    return f"{amount:+12,.0f}"
+        return "—"
+    return f"{amount:+,.0f}"
 
 
 def _dollar_amount(points: object) -> int | None:

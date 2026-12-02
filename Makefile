@@ -17,7 +17,7 @@ BAKE_DOCKER_CONTEXT ?= mac-mini
 BAKE_IMAGE ?= iron-fly-bake:local
 
 .PHONY: help run-local run-ui run-docker download-replay upload-replay bake bake-image bake-upload \
-	backtest baketest backtest-docker test lint format build hydrate
+	backtest baketest backtest-docker check-replay test lint format build hydrate
 
 help:
 	@echo "run-local          hydrate last $(REPLAY_BOOTSTRAP_DAYS) + serve http://localhost:\$$LISTEN_PORT"
@@ -27,6 +27,7 @@ help:
 	@echo "upload-replay      gzip local replay/ → R2 (needs R2_* write keys + pip install '.[r2]')"
 	@echo "bake-image         build $(BAKE_IMAGE) on Docker context $(BAKE_DOCKER_CONTEXT)"
 	@echo "bake               remote bake on mini data network; docker cp JSON home (ARGS='--days YYYY-MM-DD')"
+	@echo "check-replay       ARGS='replay/2026-11-24.json'  strike cloud + missing quotes"
 	@echo "bake-upload        bake then upload-replay"
 	@echo "backtest           ARGS='config/default.yaml --last 10'  (host Python)"
 	@echo "backtest-docker    same ARGS, inside Docker (hydrates R2 into the replay volume)"
@@ -55,6 +56,9 @@ bake-image:
 
 bake:
 	$(PYTHON) scripts/bake-replay.py $(ARGS)
+
+check-replay:
+	$(PYTHON) scripts/check-replay.py $(ARGS)
 
 bake-upload: bake upload-replay
 

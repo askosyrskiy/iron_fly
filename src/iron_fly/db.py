@@ -111,6 +111,12 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE desk_state ADD COLUMN step_json TEXT NOT NULL DEFAULT ''")
     if "open_paused" not in columns:
         conn.execute("ALTER TABLE desk_state ADD COLUMN open_paused INTEGER NOT NULL DEFAULT 0")
+    if "day_pnl_halted" not in columns:
+        conn.execute("ALTER TABLE desk_state ADD COLUMN day_pnl_halted INTEGER NOT NULL DEFAULT 0")
+    if "day_trail_armed" not in columns:
+        conn.execute("ALTER TABLE desk_state ADD COLUMN day_trail_armed INTEGER NOT NULL DEFAULT 0")
+    if "day_pnl_high" not in columns:
+        conn.execute("ALTER TABLE desk_state ADD COLUMN day_pnl_high REAL")
     if "cash_close" not in columns:
         conn.execute("ALTER TABLE desk_state ADD COLUMN cash_close REAL")
     if "cash_close_day" not in columns:

@@ -1,9 +1,23 @@
 """Daily backtest lines include the session open EM and the EM at each fly open."""
 
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from iron_fly.backtest import _pnl_extremes, _range_text, _report
+import pytest
+
+from iron_fly.backtest import (
+    _MONEY_WIDTH,
+    DayResult,
+    _days,
+    _dollar_amount,
+    _excluded_file_dates,
+    _month_lines,
+    _pnl_extremes,
+    _range_text,
+    _report,
+    _summary_header,
+    _summary_line,
+)
 from iron_fly.desk import _path_pnl
 from iron_fly.strategy.book import FlyBook, OpenFly
 
@@ -115,6 +129,114 @@ def test_path_pnl_marks_open_flies_and_keeps_closed_nets():
     when = datetime(2026, 11, 6, 15, 30, tzinfo=_ET)
     # Open fly is credit 36 minus mark 30. Closed fly keeps credit 6 minus debit 4.
     assert _path_pnl(book, _Quotes(), [], 0.0, when, None) == 8.0
+
+
+def _day(
+    day: date,
+    pnl: float | None,
+    *,
+    lo: float | None = None,
+    hi: float | None = None,
+    em_open: float | None = None,
+    em: float | None = None,
+    em_pct: float | None = None,
+) -> DayResult:
+    low_at = datetime(day.year, day.month, day.day, 10, 52, 24, tzinfo=_ET)
+    high_at = datetime(day.year, day.month, day.day, 15, 12, 1, tzinfo=_ET)
+    return DayResult(
+        day,
+        "",
+        pnl,
+        em_open,
+        em,
+        em_pct,
+        pnl_lo=lo,
+        pnl_lo_at=low_at if lo is not None else None,
+        pnl_hi=hi,
+        pnl_hi_at=high_at if hi is not None else None,
+    )
+
+
+def test_summary_table_keeps_pnl_min_and_max_in_fixed_columns():
+    small = _day(date(2026, 9, 18), -6.23, lo=-6.75, hi=11.45, em_open=27, em=21.6, em_pct=80)
+    wide = _day(date(2026, 11, 20), -65.81, lo=-68.55, hi=3.4, em_open=88.75, em=71.45, em_pct=80.5)
+    blank = _day(date(2026, 11, 27), None)
+    header = _summary_header()
+    lines = [header, _summary_line(small), _summary_line(wide), _summary_line(blank)]
+    pnl_at = 12
+    min_at = pnl_at + _MONEY_WIDTH + 2
+    clock_at = min_at + _MONEY_WIDTH + 2
+    max_at = clock_at + 8 + 2
+    for line in lines:
+        assert line[pnl_at : pnl_at + _MONEY_WIDTH].strip() in {"pnl", "-623", "-6,581", "—"}
+        assert line[min_at - 2 : min_at] == "  "
+        assert line[max_at - 2 : max_at] == "  "
+        assert line[clock_at : clock_at + 8] in {"at      ", "10:52:24", "—       "}
+    assert _summary_line(small) == (
+        "2026-09-18       -623       -675  10:52:24     +1,145  15:12:01        27    21.6     80"
+    )
+    assert _summary_line(wide) == (
+        "2026-11-20     -6,581     -6,855  10:52:24       +340  15:12:01     88.75   71.45   80.5"
+    )
+
+
+def test_month_lines_sum_each_month_under_the_same_pnl_column():
+    days = [
+        _day(date(2026, 9, 18), -6.23),
+        _day(date(2026, 9, 21), -17.44),
+        _day(date(2026, 10, 1), 0.45),
+        _day(date(2026, 10, 2), None),
+    ]
+    groups: dict[tuple[int, int], list[int]] = {}
+    for item in days:
+        amount = _dollar_amount(item.pnl)
+        if amount is not None:
+            groups.setdefault((item.day.year, item.day.month), []).append(amount)
+    lines = _month_lines(groups)
+    assert lines == [
+        "",
+        "By month",
+        "2026-09        -2,367    2 days",
+        "2026-10           +45    1 day ",
+    ]
+    daily = _summary_line(days[0])
+    pnl_at = 12
+    assert lines[2][pnl_at : pnl_at + _MONEY_WIDTH].strip() == "-2,367"
+    assert daily[pnl_at : pnl_at + _MONEY_WIDTH].strip() == "-623"
+    assert sum(groups[(2026, 9)]) == -623 + _dollar_amount(-17.44)
+    assert sum(groups[(2026, 10)]) == _dollar_amount(0.45)
+
+
+def test_excluded_dates_file_drops_those_sessions_and_unions_with_skip(tmp_path):
+    replay = tmp_path / "replay"
+    replay.mkdir()
+    for day in ("2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16"):
+        (replay / f"{day}.json").write_text("{}")
+    excluded = tmp_path / "excluded_dates.txt"
+    excluded.write_text("# half days\n\n2026-10-14\n2026-10-16, 2026-11-27\n")
+    assert _excluded_file_dates(excluded) == {
+        date(2026, 10, 14),
+        date(2026, 10, 16),
+        date(2026, 11, 27),
+    }
+    kept = _days("", [], 4, replay, excluded=excluded)
+    assert kept == [date(2026, 10, 13), date(2026, 10, 15)]
+    kept = _days("", [], 4, replay, skip="2026-10-15", excluded=excluded)
+    assert kept == [date(2026, 10, 13)]
+    assert _excluded_file_dates(tmp_path / "missing.txt") == set()
+
+
+def test_excluded_dates_file_rejects_a_bad_token(tmp_path):
+    path = tmp_path / "excluded_dates.txt"
+    path.write_text("2026-10-14\nnot-a-day\n")
+    with pytest.raises(ValueError, match="excluded_dates.txt dates must be YYYY-MM-DD"):
+        _excluded_file_dates(path)
+
+
+def test_repo_excluded_dates_file_parses():
+    found = _excluded_file_dates()
+    assert date(2026, 9, 30) in found
+    assert date(2026, 11, 27) in found
 
 
 def test_extremes_keep_the_first_time_the_low_and_high_printed():

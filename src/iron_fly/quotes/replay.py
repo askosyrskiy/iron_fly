@@ -219,6 +219,22 @@ class ChainCursor:
         bid, ask = (row.call_bid, row.call_ask) if right == "call" else (row.put_bid, row.put_ask)
         return mid(bid, ask)
 
+    def sides(self, strike: float, right: str) -> tuple[float | None, float | None]:
+        """Bid and ask for one strike. ``right`` is ``call`` or ``put``."""
+        if self._series is not None:
+            packed = self._quotes.get(float(strike))
+            if packed is None:
+                return None, None
+            if right == "call":
+                return _unpack_float(packed[0]), _unpack_float(packed[1])
+            return _unpack_float(packed[2]), _unpack_float(packed[3])
+        row = self._by_strike.get(float(strike))
+        if row is None:
+            return None, None
+        if right == "call":
+            return row.call_bid, row.call_ask
+        return row.put_bid, row.put_ask
+
     def combo(self, strike: float, wings: int, call_wings: int | None = None) -> float | None:
         """Same 4-leg mid as combo_mark: shorts minus wings."""
         call = wings if call_wings is None else call_wings
