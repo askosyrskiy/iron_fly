@@ -947,6 +947,10 @@ def _stock_spec(text: str) -> bool:
         and saved.stop == stock.stop
         and saved.desk == stock.desk
         and saved_auto == stock.auto
+        and saved.fill_mode_open == stock.fill_mode_open
+        and saved.fill_mode_close == stock.fill_mode_close
+        and saved.slippage == stock.slippage
+        and saved.fee_per_contract == stock.fee_per_contract
     )
     if same_desk and (saved.picks == stock.picks or saved.picks in PRIOR_CLASSROOM_PICKS):
         return True
